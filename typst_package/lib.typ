@@ -114,9 +114,7 @@
   assert(
     type(fill-opacity) == str
       or (
-        type(fill-opacity) in (ratio, int, float)
-          and 0. <= float(fill-opacity)
-          and float(fill-opacity) <= 1.
+        type(fill-opacity) in (ratio, int, float) and 0. <= float(fill-opacity) and float(fill-opacity) <= 1.
       ),
     message: strfmt(
       "`fill-opacity` shall be `str`, `ratio`, or a number in [0, 1], find {:?}",

@@ -6,6 +6,6 @@ repos:
       - id: cargo-check
       - id: clippy
   - repo: https://github.com/typstyle-rs/pre-commit-typstyle
-    rev: v0.14.0
+    rev: v0.15.2
     hooks:
       - id: typstyle
