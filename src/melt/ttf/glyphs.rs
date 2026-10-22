@@ -97,7 +97,7 @@ impl GlyphInfo {
     let bbox = ttf.glyph_bounding_box(glyph_id).map(BBox::from);
     let y_origin = ttf.glyph_y_origin(glyph_id);
     let vertical_advance = ttf.glyph_ver_advance(glyph_id);
-    let horizontal_advance = ttf.glyph_ver_advance(glyph_id);
+    let horizontal_advance = ttf.glyph_hor_advance(glyph_id);
     let vertical_side_bearing = ttf.glyph_ver_side_bearing(glyph_id);
     let horizontal_side_bearing = ttf.glyph_hor_side_bearing(glyph_id);
     let phantom_points =
@@ -126,7 +126,7 @@ impl GlyphInfo {
   }
 
   #[allow(dead_code)]
-  pub(crate) fn from_variantion(
+  pub(crate) fn from_variation(
     repr: &FontRepr,
     base_ch: char,
     variation_selector: char,
@@ -204,17 +204,13 @@ impl GlyphShape {
     let ttf = &repr.ttf_parser;
     let glyph_id = glyph.id();
     let bbox = ttf.outline_glyph(glyph_id, &mut builder)?;
-    let width = glyph.vertical_advance.map_or(
-      f32::from(bbox.width())
-        + 2.0 * f32::from(glyph.horizontal_side_bearing.unwrap_or(0)),
-      f32::from,
-    );
+    let width = f32::from(bbox.width());
     let height = f32::from(bbox.height());
     let y_origin = f32::from(-bbox.y_max);
     let x_origin = f32::from(bbox.x_min);
     #[rustfmt::skip]
     let svg = format!(
-r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {{y_origin}} {{width}} {{height}}">
+r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{{x_origin}} {{y_origin}} {{width}} {{height}}">
   <g transform="scale({{scale}}, -{{scale}})">
     <path d="{path_data}" fill="{{fill}}" fill-opacity="{{fill-opacity}}" stroke="{{stroke}}" stroke-width="{{stroke-width}}" {{extra}} />
   </g>

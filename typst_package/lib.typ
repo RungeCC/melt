@@ -82,7 +82,7 @@
     panic(
       strfmt(
         "type of `fill` shall be either `str`, `color` or `none`, find {}",
-        repr(type(fill)),
+        repr(type(c)),
       ),
     )
   }
@@ -90,7 +90,7 @@
 
 /// Return a dictionary containing styles of SVG path
 ///
-/// - scale (int, float, ratio): scale to applied to SVG path, additional px -> pt is already considerred.
+/// - scale (int, float, ratio): scale to be applied to SVG path, additional px -> pt is already considered.
 /// - fill (str, color, none):
 /// - fill-opacity (str, int, float, ratio):
 /// - stroke (str, color, none):
@@ -133,7 +133,7 @@
   } else {
     panic(
       strfmt(
-        "type of `strokw-width` shall be either `str`, `int`, `float`, or `length`, find {}",
+        "type of `stroke-width` shall be either `str`, `int`, `float`, or `length`, find {}",
         repr(type(stroke-width)),
       ),
     )
@@ -157,10 +157,13 @@
 
 /// Return an array of glyph shapes for the given codepoints.
 ///
+/// Codepoints that have no glyph in the font will be `none` in the result.
+///
 /// - data (bytes): font data
 /// - index (int): index of the font in the collection
 /// - codepoints (array): array of valid Unicode codepoints
 /// - styles (auto, dictionary, function): styles to be applied to SVG template
+///
 /// -> array
 #let glyphs-shapes(data, index, codepoints, styles: auto) = {
   let styles-applier = if styles == auto {
@@ -212,7 +215,11 @@
     cbor.encode(codepoints),
   )).map(
     shape => {
-      styles-applier(shape.template, shape.metrics)
+      if shape == none {
+        none
+      } else {
+        styles-applier(shape.template, shape.metrics)
+      }
     },
   )
 }

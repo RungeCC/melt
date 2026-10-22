@@ -1,4 +1,5 @@
 target/
+fonts/
+release/
 .zed/
 .vscode/
-release/

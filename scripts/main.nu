@@ -115,7 +115,7 @@ def "main publish" [
 }
 
 def main [] {
-  print "no effect, use `build` or `publish`"
+  print "no effect, use `release` or `publish`"
 }
 
 def "main help" [] {
