@@ -7,16 +7,10 @@ use std::collections::BTreeSet;
 
 use crate::melt::repr::FontRepr;
 
-fn meta_languages(
-  font: &FontRef<'_>,
-  tag: Tag,
-) -> Option<BTreeSet<String>> {
+fn meta_languages(font: &FontRef<'_>, tag: Tag) -> Option<BTreeSet<String>> {
   let meta = font.meta().ok()?;
   let data = meta.offset_data();
-  let record = meta
-    .data_maps()
-    .iter()
-    .find(|record| record.tag() == tag)?;
+  let record = meta.data_maps().iter().find(|record| record.tag() == tag)?;
   let offset = record.data_offset().to_usize();
   let length = record.data_length() as usize;
   let bytes = data.read_array::<u8>(offset..offset + length).ok()?;

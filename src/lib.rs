@@ -103,10 +103,11 @@ mod wasm_host {
     index: &[u8],
     codepoints: &[u8],
   ) -> Vec<u8> {
-    let glyphs = decode_glyph_args(name, index, codepoints)
-      .and_then(|(name, index, codes)| {
+    let glyphs = decode_glyph_args(name, index, codepoints).and_then(
+      |(name, index, codes)| {
         melt::glyphs_info_at(&name, index as usize, codes.into_iter())
-      });
+      },
+    );
     to_vec(&glyphs).unwrap()
   }
 
@@ -116,10 +117,11 @@ mod wasm_host {
     index: &[u8],
     codepoints: &[u8],
   ) -> Vec<u8> {
-    let shapes = decode_glyph_args(name, index, codepoints)
-      .and_then(|(name, index, codes)| {
+    let shapes = decode_glyph_args(name, index, codepoints).and_then(
+      |(name, index, codes)| {
         melt::glyphs_shapes_at(&name, index as usize, codes.into_iter())
-      });
+      },
+    );
     to_vec(&shapes).unwrap()
   }
 }

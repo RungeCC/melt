@@ -557,7 +557,8 @@ mod tests {
   use super::*;
   use typst_library::layout::Ratio;
   use typst_library::text::{
-    FontFlags, FontInfo as TypstLibraryFontInfo, FontStretch, FontStyle as TypstStyle,
+    FontFlags, FontInfo as TypstLibraryFontInfo, FontStretch,
+    FontStyle as TypstStyle,
   };
 
   /// The typst-embedded fonts (the same set typst itself is tested
@@ -567,15 +568,14 @@ mod tests {
   fn test_fonts() -> Vec<(String, Vec<u8>)> {
     let mut fonts = typst_assets::fonts()
       .enumerate()
-      .map(|(index, data)| {
-        (format!("typst-assets {index}"), data.to_vec())
-      })
+      .map(|(index, data)| (format!("typst-assets {index}"), data.to_vec()))
       .collect::<Vec<_>>();
     for (name, data) in noto_fonts_dl::load_fonts() {
       fonts.push((format!("noto-dl {name}"), data.clone()));
     }
 
-    let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+    let local =
+      std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
     if let Ok(entries) = std::fs::read_dir(&local) {
       for entry in entries.flatten() {
         let path = entry.path();
@@ -623,8 +623,10 @@ mod tests {
         let face = format!("{name} face {index}");
         let mut report = Vec::new();
         if ours.family != expected.family {
-          report
-            .push(format!("family ours {:?} vs expected {:?}", ours.family, expected.family));
+          report.push(format!(
+            "family ours {:?} vs expected {:?}",
+            ours.family, expected.family
+          ));
         }
 
         let style = match expected.variant.style {
@@ -653,16 +655,29 @@ mod tests {
         if expected.variant.stretch != stretch {
           report.push(format!(
             "stretch ours {} vs expected {}",
-            ours.variant.stretch.0, expected.variant.stretch.to_ratio().get() * 1000.0
+            ours.variant.stretch.0,
+            expected.variant.stretch.to_ratio().get() * 1000.0
           ));
         }
 
         let flags = expected.flags;
         let flag_reports = [
-          (ours.is_monospace, flags.contains(FontFlags::MONOSPACE), "is_monospace"),
+          (
+            ours.is_monospace,
+            flags.contains(FontFlags::MONOSPACE),
+            "is_monospace",
+          ),
           (ours.is_serif, flags.contains(FontFlags::SERIF), "is_serif"),
-          (ours.is_variable, flags.contains(FontFlags::VARIABLE), "is_variable"),
-          (ours.has_math_table, flags.contains(FontFlags::MATH), "has_math_table"),
+          (
+            ours.is_variable,
+            flags.contains(FontFlags::VARIABLE),
+            "is_variable",
+          ),
+          (
+            ours.has_math_table,
+            flags.contains(FontFlags::MATH),
+            "has_math_table",
+          ),
         ];
         for (ours, expected, flag) in flag_reports {
           if ours != expected {
@@ -673,10 +688,7 @@ mod tests {
         let our_coverage = coverage_codepoints(&ours.coverage.0);
         let expected_coverage = expected.coverage.iter().collect::<Vec<_>>();
         if our_coverage != expected_coverage {
-          report.push(coverage_report(
-            &our_coverage,
-            &expected_coverage,
-          ));
+          report.push(coverage_report(&our_coverage, &expected_coverage));
         }
 
         if !report.is_empty() {
@@ -701,25 +713,26 @@ mod tests {
       ours.len(),
       expected.len()
     );
-    let diff = ours
-      .iter()
-      .zip(expected)
-      .enumerate()
-      .find_map(|(index, (a, b))| {
-        (a != b).then(|| {
-          let window = |v: &[u32]| -> String {
-            let lo = index.saturating_sub(3);
-            let hi = (index + 4).min(v.len());
-            format!("{:?}", &v[lo..hi])
-          };
-          format!(
-            ", first diff at index {index}: ours {a} vs expected {b}, \
+    let diff =
+      ours
+        .iter()
+        .zip(expected)
+        .enumerate()
+        .find_map(|(index, (a, b))| {
+          (a != b).then(|| {
+            let window = |v: &[u32]| -> String {
+              let lo = index.saturating_sub(3);
+              let hi = (index + 4).min(v.len());
+              format!("{:?}", &v[lo..hi])
+            };
+            format!(
+              ", first diff at index {index}: ours {a} vs expected {b}, \
              ours around {} vs expected around {}",
-            window(ours),
-            window(expected)
-          )
-        })
-      });
+              window(ours),
+              window(expected)
+            )
+          })
+        });
     diff.map_or(head.clone(), |diff| head + &diff)
   }
 }
