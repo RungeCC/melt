@@ -1,5 +1,12 @@
+// The library is only driven by the wasm host layer, which is gated to
+// the wasm32 target: a native build exists for the tests alone, where
+// every entry point is unreferenced and the liveness analysis would
+// flag most of the library as dead.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
 mod melt;
 
+#[cfg(target_arch = "wasm32")]
 mod wasm_host {
   use crate::melt;
   use serde_cbor::{from_reader, from_slice, to_vec};
@@ -8,9 +15,6 @@ mod wasm_host {
 
   initiate_protocol!();
 
-  /// A CBOR byte string. serde's `Vec<u8>` impl expects a sequence, which
-  /// `serde_cbor` cannot serve for byte strings, so the bytes must be taken
-  /// from `visit_bytes` of `deserialize_any`.
   #[derive(Debug)]
   struct CborBytes(Vec<u8>);
 
@@ -47,12 +51,6 @@ mod wasm_host {
     }
   }
 
-  /// Appends every face of the given font files to the persistent named
-  /// container. Must only be called through typst's `plugin.transition`,
-  /// which keeps the plugin's linear memory afterwards; the return value is
-  /// discarded by typst. Panics on failure: a trapped instance is reliably
-  /// discarded by the host and the transition call fails with it, while
-  /// returned errors are not surfaced.
   #[wasm_func]
   pub fn load_fonts(fonts: &[u8]) -> Vec<u8> {
     let fonts = from_slice::<Vec<(String, CborBytes)>>(fonts)
@@ -65,13 +63,11 @@ mod wasm_host {
     to_vec(&count).unwrap()
   }
 
-  /// The names of every loaded font, sorted.
   #[wasm_func]
   pub fn font_names() -> Vec<u8> {
     to_vec(&melt::font_names()).unwrap()
   }
 
-  /// The number of faces of every loaded font, by name.
   #[wasm_func]
   pub fn face_counts() -> Vec<u8> {
     to_vec(&melt::face_counts()).unwrap()
@@ -86,24 +82,31 @@ mod wasm_host {
     to_vec(&info).unwrap()
   }
 
+  fn decode_glyph_args(
+    name: &[u8],
+    index: &[u8],
+    codepoints: &[u8],
+  ) -> Option<(String, u32, Vec<Option<char>>)> {
+    let name = from_reader::<String, _>(name).ok()?;
+    let index = from_reader::<u32, _>(index).ok()?;
+    let codepoints = from_reader::<Vec<u32>, _>(codepoints).ok()?;
+    let codes = codepoints
+      .into_iter()
+      .map(std::char::from_u32)
+      .collect::<Vec<_>>();
+    Some((name, index, codes))
+  }
+
   #[wasm_func]
   pub fn glyphs_info_at(
     name: &[u8],
     index: &[u8],
     codepoints: &[u8],
   ) -> Vec<u8> {
-    let glyphs = if let Ok(name) = from_reader::<String, _>(name)
-      && let Ok(index) = from_reader::<u32, _>(index)
-      && let Ok(codepoints) = from_reader::<Vec<u32>, _>(codepoints)
-    {
-      let codes = codepoints
-        .into_iter()
-        .map(std::char::from_u32)
-        .collect::<Vec<Option<char>>>();
-      melt::glyphs_info_at(&name, index as usize, codes.into_iter())
-    } else {
-      None
-    };
+    let glyphs = decode_glyph_args(name, index, codepoints)
+      .and_then(|(name, index, codes)| {
+        melt::glyphs_info_at(&name, index as usize, codes.into_iter())
+      });
     to_vec(&glyphs).unwrap()
   }
 
@@ -113,18 +116,10 @@ mod wasm_host {
     index: &[u8],
     codepoints: &[u8],
   ) -> Vec<u8> {
-    let shapes = if let Ok(name) = from_reader::<String, _>(name)
-      && let Ok(index) = from_reader::<u32, _>(index)
-      && let Ok(codepoints) = from_reader::<Vec<u32>, _>(codepoints)
-    {
-      let codes = codepoints
-        .into_iter()
-        .map(std::char::from_u32)
-        .collect::<Vec<Option<char>>>();
-      melt::glyphs_shapes_at(&name, index as usize, codes.into_iter())
-    } else {
-      None
-    };
+    let shapes = decode_glyph_args(name, index, codepoints)
+      .and_then(|(name, index, codes)| {
+        melt::glyphs_shapes_at(&name, index as usize, codes.into_iter())
+      });
     to_vec(&shapes).unwrap()
   }
 }

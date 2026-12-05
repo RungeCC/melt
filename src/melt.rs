@@ -49,20 +49,14 @@ impl FontInfo {
   }
 }
 
-/// Appends every face of the given files to the persistent named container
-/// of the plugin's linear memory. Must only be reached through typst's
-/// `plugin.transition`; fonts are addressed by the names they were loaded
-/// with in the `*_at` functions below.
 pub fn load_fonts(fonts: Vec<(String, Vec<u8>)>) -> usize {
   registry::REGISTRY.load(fonts)
 }
 
-/// The names of every loaded font, sorted.
 pub fn font_names() -> Vec<String> {
   registry::REGISTRY.names()
 }
 
-/// The number of faces of every loaded font, by name.
 pub fn face_counts() -> BTreeMap<String, u32> {
   registry::REGISTRY.face_counts()
 }

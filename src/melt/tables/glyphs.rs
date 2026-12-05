@@ -1,6 +1,5 @@
 use crate::melt::repr::FontRepr;
 use serde::{Deserialize, Serialize};
-use skrifa::charmap::MapVariant;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
@@ -49,16 +48,11 @@ struct SvgMetrics {
   height: f32,
 }
 
-/// The advance and the side bearing of a glyph from a metrics table.
 pub(crate) struct GlyphMetric {
   pub(crate) advance: u16,
   pub(crate) side_bearing: i16,
 }
 
-/// The ttf-parser metrics-table semantics shared by `hmtx` and `vmtx`:
-/// `None` when the glyph id is out of range, the advance of the last
-/// record applies to the remaining glyph ids, and their side bearing
-/// comes from the trailing bearings array.
 fn glyph_metric(
   metrics: &[LongMetric],
   bearings: &[BigEndian<i16>],
@@ -90,9 +84,6 @@ pub(crate) fn glyph_hor_metric(
   glyph_metric(hmtx.h_metrics(), hmtx.left_side_bearings(), glyph_id)
 }
 
-/// Tracks the calculated bounding box of a glyph outline, including the
-/// control points of the curve segments, mirroring the ttf-parser
-/// calculated bounding box.
 #[derive(Default)]
 struct BBoxPen {
   bbox: Option<BBox>,
@@ -148,8 +139,6 @@ impl OutlinePen for BBoxPen {
   fn close(&mut self) {}
 }
 
-/// Outline pen that emits SVG path commands and tracks the calculated
-/// bounding box of the glyph.
 #[derive(Default)]
 struct SvgBuilder {
   path: String,
@@ -275,7 +264,7 @@ impl GlyphInfo {
     let y_origin = Self::glyph_y_origin(font, glyph_id);
     let horizontal_metric = glyph_hor_metric(font, glyph_id);
     let vertical_metric = Self::glyph_ver_metric(font, glyph_id);
-    // skrifa does not expose phantom points.
+    // TODO: skrifa does not expose phantom points, we need fix this.
     let phantom_points = None;
     let is_color = font.color_glyphs().get(GlyphId::from(glyph_id)).is_some();
 
@@ -304,27 +293,6 @@ impl GlyphInfo {
     let glyph_id = GlyphId16::try_from(repr.font.charmap().map(ch)?).ok()?;
     Some(Self::from_glyph_id(repr, glyph_id))
   }
-
-  #[allow(dead_code)]
-  pub(crate) fn from_variantion(
-    repr: &FontRepr,
-    base_ch: char,
-    variation_selector: char,
-  ) -> Option<Self> {
-    let glyph_id = match repr
-      .font
-      .charmap()
-      .map_variant(base_ch, variation_selector)?
-    {
-      MapVariant::Variant(glyph_id) => GlyphId16::try_from(glyph_id).ok()?,
-      // The selector is registered for this base character without a
-      // specific mapping: the nominal glyph is used.
-      MapVariant::UseDefault => {
-        GlyphId16::try_from(repr.font.charmap().map(base_ch)?).ok()?
-      }
-    };
-    Some(Self::from_glyph_id(repr, glyph_id))
-  }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,14 +318,7 @@ pub(crate) struct GlyphShape {
 impl GlyphShape {
   fn shape(repr: &FontRepr, glyph: &GlyphInfo) -> Option<GlyphShape> {
     let mut builder = SvgBuilder::default();
-    let outline =
-      repr.font.outline_glyphs().get(GlyphId::from(glyph.id()))?;
-    outline
-      .draw(
-        DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
-        &mut builder,
-      )
-      .ok()?;
+    GlyphInfo::draw_outline(&repr.font, glyph.id(), &mut builder)?;
     let bbox = builder.bbox()?;
     let width = bbox.width();
     let height = bbox.height();
@@ -382,9 +343,7 @@ r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{{x_origin}} {{y_origin}} {{
       },
     })
   }
-}
 
-impl GlyphShape {
   pub(crate) fn from_character_styled(
     repr: &FontRepr,
     ch: char,

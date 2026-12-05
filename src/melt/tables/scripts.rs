@@ -1,62 +1,28 @@
 use serde::{Deserialize, Serialize};
 use skrifa::FontRef;
 use skrifa::raw::tables::layout::{ScriptList, ScriptRecord};
-use skrifa::raw::tables::meta::DataMapRecord;
+use skrifa::raw::types::Tag;
 use skrifa::raw::{Offset, TableProvider, tables};
 use std::collections::BTreeSet;
 
 use crate::melt::repr::FontRepr;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct DesignedLanguages(BTreeSet<String>);
-
-impl DesignedLanguages {
-  pub fn from_skrifa_ref(font: &FontRef) -> Option<Self> {
-    let meta = font.meta().ok()?;
-    let data = meta.offset_data();
-    let tag_data = |record: &DataMapRecord| {
-      let offset = record.data_offset().to_usize();
-      let length = record.data_length() as usize;
-      data.read_array::<u8>(offset..offset + length).ok()
-    };
-    meta
-      .data_maps()
-      .iter()
-      .find(|record| record.tag == tables::meta::DLNG)
-      .and_then(|record| {
-        tag_data(record).and_then(|bytes| {
-          std::str::from_utf8(bytes).ok().map(|str| {
-            DesignedLanguages(str.split(", ").map(String::from).collect())
-          })
-        })
-      })
-  }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub(super) struct SupportedLanguages(BTreeSet<String>);
-
-impl SupportedLanguages {
-  pub fn from_skrifa_ref(font: &FontRef) -> Option<Self> {
-    let meta = font.meta().ok()?;
-    let data = meta.offset_data();
-    let tag_data = |record: &DataMapRecord| {
-      let offset = record.data_offset().to_usize();
-      let length = record.data_length() as usize;
-      data.read_array::<u8>(offset..offset + length).ok()
-    };
-    meta
-      .data_maps()
-      .iter()
-      .find(|record| record.tag == tables::meta::SLNG)
-      .and_then(|record| {
-        tag_data(record).and_then(|bytes| {
-          std::str::from_utf8(bytes).ok().map(|str| {
-            SupportedLanguages(str.split(", ").map(String::from).collect())
-          })
-        })
-      })
-  }
+fn meta_languages(
+  font: &FontRef<'_>,
+  tag: Tag,
+) -> Option<BTreeSet<String>> {
+  let meta = font.meta().ok()?;
+  let data = meta.offset_data();
+  let record = meta
+    .data_maps()
+    .iter()
+    .find(|record| record.tag() == tag)?;
+  let offset = record.data_offset().to_usize();
+  let length = record.data_length() as usize;
+  let bytes = data.read_array::<u8>(offset..offset + length).ok()?;
+  std::str::from_utf8(bytes)
+    .ok()
+    .map(|languages| languages.split(", ").map(String::from).collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +35,7 @@ struct FontScript {
 impl FontScript {
   fn from_script_record(
     script_list: &ScriptList,
-    record: &ScriptRecord,
+    record: ScriptRecord,
   ) -> Self {
     let tag = record.script_tag().to_string();
     let (default_language, languages) =
@@ -112,8 +78,8 @@ impl FontScript {
 pub(crate) struct FontScripts {
   scripts: BTreeSet<String>,
   languages: BTreeSet<String>,
-  designed: DesignedLanguages,
-  supported: SupportedLanguages,
+  designed: BTreeSet<String>,
+  supported: BTreeSet<String>,
 }
 
 impl FontScripts {
@@ -125,7 +91,7 @@ impl FontScripts {
         script_list
           .script_records()
           .iter()
-          .map(|record| FontScript::from_script_record(&script_list, record))
+          .map(|record| FontScript::from_script_record(&script_list, *record))
           .collect()
       })
       .unwrap_or_default()
@@ -153,10 +119,8 @@ impl FontScripts {
     FontScripts {
       scripts,
       languages,
-      designed: DesignedLanguages::from_skrifa_ref(&repr.font)
-        .unwrap_or_default(),
-      supported: SupportedLanguages::from_skrifa_ref(&repr.font)
-        .unwrap_or_default(),
+      designed: meta_languages(font, tables::meta::DLNG).unwrap_or_default(),
+      supported: meta_languages(font, tables::meta::SLNG).unwrap_or_default(),
     }
   }
 }

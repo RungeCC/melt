@@ -15,8 +15,6 @@ impl FontRepr<'_> {
     Some(FontRepr { font, data, index })
   }
 
-  /// The read-fonts model view of the font (metrics, style metrics,
-  /// names, tables). Always available once parsing succeeded.
   pub(crate) fn model(&self) -> Option<ModelFont> {
     ModelFont::new(self.data, self.index)
   }
@@ -31,7 +29,8 @@ impl FontRepr<'_> {
 
   /// The typst-selected line metrics: `OS/2` typo line when present,
   /// falling back to `hhea`. Returns
-  /// `(ascender, descender, line_gap)` in font units.
+  /// `(ascender, descender, line_gap)` in font units, truncated like the
+  /// ttf-parser `Face` accessors.
   #[allow(clippy::cast_possible_truncation)]
   pub(crate) fn line_metrics(&self) -> Option<(i16, i16, i16)> {
     let model = self.model()?;
@@ -44,24 +43,6 @@ impl FontRepr<'_> {
     ))
   }
 
-  pub(crate) fn ascender(&self) -> i16 {
-    self.line_metrics().map_or(0, |line| line.0)
-  }
-
-  pub(crate) fn descender(&self) -> i16 {
-    self.line_metrics().map_or(0, |line| line.1)
-  }
-
-  pub(crate) fn line_gap(&self) -> i16 {
-    self.line_metrics().map_or(0, |line| line.2)
-  }
-
-  /// The ttf-parser `Face::height` equivalent.
-  pub(crate) fn height(&self) -> i16 {
-    self.ascender() - self.descender()
-  }
-
-  /// The ttf-parser `Face::italic_angle` equivalent.
   pub(crate) fn italic_angle(&self) -> f32 {
     self.post().map_or(0.0, |post| post.italic_angle().to_f32())
   }
