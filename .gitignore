@@ -3,3 +3,4 @@ fonts/
 release/
 .zed/
 .vscode/
+tests/
