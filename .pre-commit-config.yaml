@@ -15,6 +15,12 @@ repos:
         language: system
         pass_filenames: false
         types: [rust]
+      - id: tinymist-test
+        name: tinymist test
+        entry: nu scripts/main.nu test
+        language: system
+        pass_filenames: false
+        files: \.(rs|typ)$
   - repo: https://github.com/typstyle-rs/pre-commit-typstyle
     rev: v0.15.2
     hooks:
