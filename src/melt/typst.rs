@@ -1,7 +1,93 @@
-/// This module provides Typst compatible font information.
+//! This module provides Typst compatible font information, computed
+//! directly from the read-fonts model layer without a typst-library
+//! dependency.
+use super::exceptions::find_exception;
 use super::repr::FontRepr;
+use super::tables::names::typographic_family;
+use read_fonts::model::Font as ModelFont;
+use read_fonts::tables::math::{MathConstant, MathConstants};
+use read_fonts::types::{F48Dot16, NameId};
 use serde::{Deserialize, Serialize};
-use typst_library::text::{self, Coverage, FontFlags, FontVariant};
+use skrifa::raw::TableProvider;
+
+/// The style of a font face, serialized in kebab-case like the typst
+/// `FontStyle`.
+#[derive(
+  Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum FontStyle {
+  #[default]
+  Normal,
+  Italic,
+  Oblique,
+}
+
+/// The weight of a font face, serialized transparently like the typst
+/// `FontWeight`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct FontWeight(pub(crate) u16);
+
+impl FontWeight {
+  /// The typst `FontWeight::from_number` equivalent.
+  fn from_number(weight: u16) -> Self {
+    Self(weight.clamp(100, 900))
+  }
+}
+
+/// The stretch of a font face, serialized transparently like the typst
+/// `FontStretch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct FontStretch(pub(crate) u16);
+
+impl FontStretch {
+  /// The typst `FontStretch::from_ratio` equivalent.
+  fn from_ratio(ratio: f64) -> Self {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Self((ratio.clamp(0.5, 2.0) * 1000.0) as u16)
+  }
+}
+
+/// The style, weight and stretch of a font face, serialized like the
+/// typst `FontVariant`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FontVariant {
+  style: FontStyle,
+  weight: FontWeight,
+  stretch: FontStretch,
+}
+
+/// The typst `Coverage` equivalent: a run-length encoding of codepoints,
+/// alternating counts of excluded and included codepoints.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Coverage(pub(crate) Vec<u32>);
+
+impl Coverage {
+  /// The typst `Coverage::from_vec` equivalent.
+  fn from_vec(mut codepoints: Vec<u32>) -> Self {
+    codepoints.sort_unstable();
+    codepoints.dedup();
+
+    let mut runs = Vec::new();
+    let mut next = 0;
+
+    for c in codepoints {
+      if let Some(run) = runs.last_mut().filter(|_| c == next) {
+        *run += 1;
+      } else {
+        runs.push(c - next);
+        runs.push(1);
+      }
+
+      next = c + 1;
+    }
+
+    Self(runs)
+  }
+}
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,35 +103,104 @@ pub(crate) struct TypstFontInfo {
 }
 
 impl TypstFontInfo {
-  pub(crate) fn from_repr(repr: &FontRepr) -> Self {
-    let info = &repr.info;
-    let contains_flag = |flag| info.flags.contains(flag);
+  pub(crate) fn from_repr(repr: &FontRepr) -> Option<Self> {
+    let font = repr.model()?;
 
-    Self {
-      family: info.family.clone(),
-      variant: info.variant,
-      coverage: info.coverage.clone(),
-      is_monospace: contains_flag(FontFlags::MONOSPACE),
-      is_serif: contains_flag(FontFlags::SERIF),
-      is_variable: contains_flag(FontFlags::VARIABLE),
-      has_math_table: contains_flag(FontFlags::MATH),
-    }
+    // The typst font exception overrides for the PostScript name.
+    let exception = name_string(&font, NameId::POSTSCRIPT_NAME)
+      .as_deref()
+      .and_then(find_exception);
+
+    // Family: the exception overrides, otherwise name ID 1, deliberately
+    // not the typographic family (ID 16), with style suffixes trimmed.
+    let family =
+      match exception.as_ref().and_then(|exception| exception.family) {
+        Some(family) => family.to_string(),
+        None => name_string(&font, NameId::FAMILY_NAME)
+          .map(|name| typographic_family(&name).to_string())
+          .unwrap_or_default(),
+      };
+
+    // Style: the exception overrides, otherwise the default attributes
+    // with full-name keyword fallbacks.
+    let attributes = font.default_attributes();
+    let full = name_string(&font, NameId::FULL_NAME)
+      .unwrap_or_default()
+      .to_lowercase();
+    let italic = attributes.style
+      == read_fonts::model::attribute::Style::Italic
+      || full.contains("italic");
+    let oblique = matches!(
+      attributes.style,
+      read_fonts::model::attribute::Style::Oblique(_)
+    ) || full.contains("oblique")
+      || full.contains("slanted");
+    let style = match (italic, oblique) {
+      (false, false) => FontStyle::Normal,
+      (true, _) => FontStyle::Italic,
+      (_, true) => FontStyle::Oblique,
+    };
+    let style = exception
+      .as_ref()
+      .and_then(|exception| exception.style)
+      .unwrap_or(style);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let weight = exception
+      .as_ref()
+      .and_then(|exception| exception.weight)
+      .unwrap_or_else(|| {
+        FontWeight::from_number(attributes.weight.value().round() as u16)
+      });
+    let stretch = exception
+      .as_ref()
+      .and_then(|exception| exception.stretch)
+      .unwrap_or_else(|| {
+        FontStretch::from_ratio(f64::from(attributes.width.ratio()))
+      });
+    let variant = FontVariant {
+      style,
+      weight,
+      stretch,
+    };
+
+    // Coverage: every codepoint mapped by the character map.
+    let coverage = Coverage::from_vec(
+      font
+        .charmap()
+        .unicodes()
+        .map(|(codepoint, _)| codepoint)
+        .collect(),
+    );
+
+    Some(Self {
+      family,
+      variant,
+      coverage,
+      is_monospace: font.style_metrics().is_fixed_pitch.unwrap_or(false),
+      is_serif: font
+        .tables()
+        .os2()
+        .is_ok_and(|os2| matches!(os2.panose_10(), [2, 2..=10, ..])),
+      is_variable: !font.axes().is_empty(),
+      has_math_table: font.tables().math().is_ok(),
+    })
   }
+}
+
+/// The English or first name string of the given name id, as the
+/// read-fonts model layer resolves it.
+fn name_string(font: &ModelFont, name_id: NameId) -> Option<String> {
+  font
+    .names()
+    .get(name_id)
+    .and_then(|name| name.english_or_first())
+    .map(|localized| localized.name().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LineMetrics {
   position: f64,
   thickness: f64,
-}
-
-impl LineMetrics {
-  fn from_typst_metrics(metrics: &text::LineMetrics) -> Self {
-    Self {
-      position: metrics.position.get(),
-      thickness: metrics.thickness.get(),
-    }
-  }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,14 +211,149 @@ struct ScriptMetrics {
   vertical_offset: f64,
 }
 
-impl ScriptMetrics {
-  fn from_typst_metrics(metrics: &text::ScriptMetrics) -> Self {
-    Self {
-      width: metrics.width.get(),
-      height: metrics.height.get(),
-      horizontal_offset: metrics.horizontal_offset.get(),
-      vertical_offset: metrics.vertical_offset.get(),
+/// The value of a MATH constant in em units, or as a fraction of 100
+/// when marked `percent`.
+macro_rules! math_constant {
+  ($constants:ident, $to_em:ident, $constant:ident) => {
+    $to_em($constants.constant(MathConstant::$constant))
+  };
+  ($constants:ident, $to_em:ident, $constant:ident, percent) => {
+    f64::from($constants.constant(MathConstant::$constant)) / 100.0
+  };
+}
+
+/// Defines a MATH metrics struct together with its reader: the struct
+/// fields are computed by the caller, the `constants` are read from
+/// the MATH constants block.
+macro_rules! math_metrics {
+  (
+    $(#[$meta:meta])*
+    $vis:vis struct $name:ident {
+      $( $special:ident: $ty:ty, )*
     }
+
+    constants {
+      $( $field:ident => $constant:ident $($unit:ident)?, )*
+    }
+  ) => {
+    $(#[$meta])*
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    $vis struct $name {
+      $( $special: $ty, )*
+      $( $field: f64, )*
+    }
+
+    impl $name {
+      fn from_constants(
+        constants: &MathConstants<'_>,
+        units_per_em: f64,
+        $( $special: $ty, )*
+      ) -> Self {
+        let to_em = |value: i32| f64::from(value) / units_per_em;
+        Self {
+          $( $special, )*
+          $(
+            $field: math_constant!(
+              constants, to_em, $constant $(, $unit)?
+            ),
+          )*
+        }
+      }
+    }
+  };
+}
+
+math_metrics! {
+  /// The metrics from the MATH table of the font, if present. All
+  /// non-percentage quantities are in em units.
+  pub(crate) struct MathMetrics {
+    // Not from the OpenType MATH spec: the advance of the space glyph.
+    space_width: f64,
+    // A different constant is read for Cambria Math and fonts with
+    // the swapped min heights quirk; computed in `from_font`.
+    display_operator_min_height: f64,
+    script_percent_scale_down: i32,
+    script_script_percent_scale_down: i32,
+  }
+
+  constants {
+    math_leading => MathLeading,
+    axis_height => AxisHeight,
+    accent_base_height => AccentBaseHeight,
+    flattened_accent_base_height => FlattenedAccentBaseHeight,
+    subscript_shift_down => SubscriptShiftDown,
+    subscript_top_max => SubscriptTopMax,
+    subscript_baseline_drop_min => SubscriptBaselineDropMin,
+    superscript_shift_up => SuperscriptShiftUp,
+    superscript_shift_up_cramped => SuperscriptShiftUpCramped,
+    superscript_bottom_min => SuperscriptBottomMin,
+    superscript_baseline_drop_max => SuperscriptBaselineDropMax,
+    sub_superscript_gap_min => SubSuperscriptGapMin,
+    superscript_bottom_max_with_subscript => SuperscriptBottomMaxWithSubscript,
+    space_after_script => SpaceAfterScript,
+    upper_limit_gap_min => UpperLimitGapMin,
+    upper_limit_baseline_rise_min => UpperLimitBaselineRiseMin,
+    lower_limit_gap_min => LowerLimitGapMin,
+    lower_limit_baseline_drop_min => LowerLimitBaselineDropMin,
+    stack_top_shift_up => StackTopShiftUp,
+    stack_top_display_style_shift_up => StackTopDisplayStyleShiftUp,
+    stack_bottom_shift_down => StackBottomShiftDown,
+    stack_bottom_display_style_shift_down => StackBottomDisplayStyleShiftDown,
+    stack_gap_min => StackGapMin,
+    stack_display_style_gap_min => StackDisplayStyleGapMin,
+    stretch_stack_top_shift_up => StretchStackTopShiftUp,
+    stretch_stack_bottom_shift_down => StretchStackBottomShiftDown,
+    stretch_stack_gap_above_min => StretchStackGapAboveMin,
+    stretch_stack_gap_below_min => StretchStackGapBelowMin,
+    radical_vertical_gap => RadicalVerticalGap,
+    radical_display_style_vertical_gap => RadicalDisplayStyleVerticalGap,
+    radical_rule_thickness => RadicalRuleThickness,
+    radical_extra_ascender => RadicalExtraAscender,
+    radical_kern_before_degree => RadicalKernBeforeDegree,
+    radical_kern_after_degree => RadicalKernAfterDegree,
+    radical_degree_bottom_raise_percent => RadicalDegreeBottomRaisePercent percent,
+  }
+}
+
+impl MathMetrics {
+  /// Reads the constants block of the MATH table, ignoring device
+  /// tables. `None` without a MATH table or without a constants block.
+  fn from_font(font: &ModelFont, units_per_em: f64) -> Option<Self> {
+    let math = font.tables().math().ok()?;
+    let constants = math.math_constants().ok()?;
+    let to_em = |value: i32| f64::from(value) / units_per_em;
+
+    // The typst special case for Cambria Math.
+    let is_cambria_math = name_string(font, NameId::POSTSCRIPT_NAME)
+      .as_deref()
+      == Some("CambriaMath");
+
+    let display_operator_min_height =
+      to_em(if math.has_swapped_min_heights() || is_cambria_math {
+        constants.constant(MathConstant::DelimitedSubFormulaMinHeight)
+      } else {
+        constants.constant(MathConstant::DisplayOperatorMinHeight)
+      });
+
+    // The typst fallback for a missing space advance is
+    // `typst_library::math::THICK` (5/18 em).
+    let space_width =
+      font
+        .charmap()
+        .map_unicode(' ')
+        .map_or(5.0 / 18.0, |glyph_id| {
+          let advance = f64::from(font.glyph_metrics().h_advance(glyph_id));
+          advance / units_per_em
+        });
+
+    Some(Self::from_constants(
+      &constants,
+      units_per_em,
+      space_width,
+      display_operator_min_height,
+      constants.constant(MathConstant::ScriptPercentScaleDown),
+      constants.constant(MathConstant::ScriptScriptPercentScaleDown),
+    ))
   }
 }
 
@@ -81,53 +371,104 @@ pub(super) struct TypstFontMetrics {
   underline: LineMetrics,
   subscript: Option<ScriptMetrics>,
   superscript: Option<ScriptMetrics>,
+  math: Option<MathMetrics>,
+}
+
+/// Font-unit accessors over the em fields of `TypstFontMetrics`.
+macro_rules! em_accessors {
+  ($($name:ident),* $(,)?) => {
+    $(
+      #[allow(dead_code)]
+      pub(super) fn $name(&self) -> f64 {
+        self.units_per_em * self.$name
+      }
+    )*
+  };
 }
 
 impl TypstFontMetrics {
-  #[allow(dead_code)]
-  pub(super) fn ascender(&self) -> f64 {
-    self.units_per_em * self.ascender
-  }
-
-  #[allow(dead_code)]
-  pub(super) fn descender(&self) -> f64 {
-    self.units_per_em * self.descender
-  }
-
-  #[allow(dead_code)]
-  pub(super) fn cap_height(&self) -> f64 {
-    self.units_per_em * self.cap_height
-  }
-
-  #[allow(dead_code)]
-  pub(super) fn x_height(&self) -> f64 {
-    self.units_per_em * self.x_height
-  }
+  em_accessors![ascender, descender, cap_height, x_height];
 }
 
 impl TypstFontMetrics {
-  pub(crate) fn from_repr(repr: &FontRepr) -> Self {
-    let typst_metrics = &repr.metrics;
-    TypstFontMetrics {
-      units_per_em: typst_metrics.units_per_em,
-      ascender: typst_metrics.ascender.get(),
-      descender: typst_metrics.descender.get(),
-      cap_height: typst_metrics.cap_height.get(),
-      x_height: typst_metrics.x_height.get(),
-      strikethrough: LineMetrics::from_typst_metrics(
-        &typst_metrics.strikethrough,
-      ),
-      overline: LineMetrics::from_typst_metrics(&typst_metrics.overline),
-      underline: LineMetrics::from_typst_metrics(&typst_metrics.underline),
-      subscript: typst_metrics
-        .subscript
-        .map(|sub| ScriptMetrics::from_typst_metrics(&sub)),
-      superscript: typst_metrics
-        .superscript
-        .map(|sup| ScriptMetrics::from_typst_metrics(&sup)),
-    }
+  /// A 1:1 port of the typst-library `FontMetrics::from_ttf`, computed
+  /// from the read-fonts model tables instead of a ttf-parser face.
+  pub(crate) fn from_repr(repr: &FontRepr) -> Option<Self> {
+    let font = repr.model()?;
+    let metrics = font.metrics();
+    let style_metrics = font.style_metrics();
+    let units_per_em = f64::from(metrics.units_per_em);
+    let to_em = |value: F48Dot16| value.to_f64() / units_per_em;
+
+    let line = metrics.typo_line.or(metrics.hhea_line);
+    let ascender = line.map_or(0.0, |line| to_em(line.ascender));
+    let descender = line.map_or(0.0, |line| to_em(line.descender));
+
+    let cap_height = metrics
+      .cap_height
+      .filter(|&height| height > F48Dot16::ZERO)
+      .map_or(ascender, to_em);
+    let x_height = metrics
+      .x_height
+      .filter(|&height| height > F48Dot16::ZERO)
+      .map_or(ascender, to_em);
+
+    let strikeout = style_metrics.strike_through;
+    let underline = style_metrics.underline;
+
+    let strikethrough = LineMetrics {
+      position: strikeout
+        .map_or(0.25, |decoration| to_em(decoration.position)),
+      thickness: strikeout
+        .or(underline)
+        .map_or(0.06, |decoration| to_em(decoration.thickness)),
+    };
+
+    let underline = LineMetrics {
+      position: underline
+        .map_or(-0.2, |decoration| to_em(decoration.position)),
+      thickness: underline
+        .or(strikeout)
+        .map_or(0.06, |decoration| to_em(decoration.thickness)),
+    };
+
+    let overline = LineMetrics {
+      position: cap_height + 0.1,
+      thickness: underline.thickness,
+    };
+
+    let script = |metrics: read_fonts::model::metrics::ScriptMetrics,
+                  sign: f64| {
+      ScriptMetrics {
+        width: to_em(metrics.x_size),
+        height: to_em(metrics.y_size),
+        horizontal_offset: to_em(metrics.x_offset),
+        vertical_offset: sign * to_em(metrics.y_offset),
+      }
+    };
+
+    let subscript =
+      style_metrics.subscript.map(|metrics| script(metrics, -1.0));
+    let superscript = style_metrics
+      .superscript
+      .map(|metrics| script(metrics, 1.0));
+
+    Some(Self {
+      units_per_em,
+      ascender,
+      descender,
+      cap_height,
+      x_height,
+      strikethrough,
+      overline,
+      underline,
+      subscript,
+      superscript,
+      math: MathMetrics::from_font(&font, units_per_em),
+    })
   }
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TypstFontIntrospection {
   info: TypstFontInfo,
@@ -135,10 +476,10 @@ pub(crate) struct TypstFontIntrospection {
 }
 
 impl TypstFontIntrospection {
-  pub(crate) fn from_repr(repr: &FontRepr) -> Self {
-    TypstFontIntrospection {
-      info: TypstFontInfo::from_repr(repr),
-      metrics: TypstFontMetrics::from_repr(repr),
-    }
+  pub(crate) fn from_repr(repr: &FontRepr) -> Option<Self> {
+    Some(TypstFontIntrospection {
+      info: TypstFontInfo::from_repr(repr)?,
+      metrics: TypstFontMetrics::from_repr(repr)?,
+    })
   }
 }

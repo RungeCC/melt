@@ -1,7 +1,5 @@
 // TODO: finish this mod
 #![allow(dead_code)]
-/// This mod provides direct access to the font metrics
-/// from opentype OS/2 table by wrapping `ttf_parser`
 use crate::melt::repr::FontRepr;
 use serde::{Deserialize, Serialize};
 
@@ -31,14 +29,13 @@ pub(crate) struct FontMetrics {
 
 impl FontMetrics {
   pub(crate) fn from_repr(repr: &FontRepr) -> Self {
-    let ttf = &repr.ttf_parser;
     FontMetrics {
-      em: ttf.units_per_em(),
-      ascender: ttf.ascender(),
-      descender: ttf.descender(),
-      line_gap: ttf.line_gap(),
-      height: ttf.height(),
-      italic_angle: ttf.italic_angle(),
+      em: repr.units_per_em(),
+      ascender: repr.ascender(),
+      descender: repr.descender(),
+      line_gap: repr.line_gap(),
+      height: repr.height(),
+      italic_angle: repr.italic_angle(),
     }
   }
 }

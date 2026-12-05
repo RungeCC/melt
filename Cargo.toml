@@ -7,11 +7,10 @@ publish = false
 
 [dependencies]
 wasm-minimal-protocol = { git = "https://github.com/astrale-sharp/wasm-minimal-protocol" }
-ttf-parser = "0.25.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_cbor = "0.11.2"
-typst-library = "0.14.0"
-skrifa = "0.39.0"
+read-fonts = "0.46"
+skrifa = "0.49"
 
 [lib]
 crate-type = ["cdylib"]

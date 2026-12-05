@@ -1,7 +1,6 @@
 use serde::de::{Error, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
-use ttf_parser::PlatformId;
 
 /// OpenType platform and encoding.
 ///
@@ -17,23 +16,19 @@ pub(super) enum PlatformEncoding {
 
 #[allow(clippy::enum_glob_use)]
 impl PlatformEncoding {
-  pub(super) fn from_indices(
-    platform_id: PlatformId,
-    encoding_id: u16,
-  ) -> Self {
-    use PlatformId::*;
+  pub(super) fn from_indices(platform_id: u16, encoding_id: u16) -> Self {
     match platform_id {
-      Windows => {
+      3 => {
         PlatformEncoding::Windows(WindowsEncoding::from_index(encoding_id))
       }
-      Macintosh => PlatformEncoding::Macintosh(
-        MacintoshEncoding::from_index(encoding_id),
-      ),
-      Unicode => {
+      1 => PlatformEncoding::Macintosh(MacintoshEncoding::from_index(
+        encoding_id,
+      )),
+      0 => {
         PlatformEncoding::Unicode(UnicodeEncoding::from_index(encoding_id))
       }
-      Iso => PlatformEncoding::Iso(encoding_id),
-      Custom => PlatformEncoding::Custom(encoding_id),
+      4 => PlatformEncoding::Iso(encoding_id),
+      _ => PlatformEncoding::Custom(encoding_id),
     }
   }
 }
