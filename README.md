@@ -4,7 +4,7 @@
 
 A [Typst](https://typst.app/) package for introspecting fonts.
 
-`melt` provides low-level access to font information by combining Typst's internal font data with the `ttf-parser` library through a WebAssembly plugin. It allows you to extract detailed information about fonts directly within your Typst documents.
+`melt` provides low-level access to font information by combining Typst's internal font data with the `skrifa` library through a WebAssembly plugin. It allows you to extract detailed information about fonts directly within your Typst documents.
 
 The name "melt" is a nod to traditional metal typesetting, where font characters (types) were cast from molten metal.
 
@@ -13,17 +13,20 @@ The name "melt" is a nod to traditional metal typesetting, where font characters
 First, add the package to your project:
 
 ```typst
-#import "@preview/melt:0.2.0": *
+#import "@preview/melt:0.3.0": *
 ```
 
-Then, you can use the provided functions to inspect your font files. For example, to get information about a font:
+Then, you can use the provided functions to inspect your font files. For example, to get information about a font, load it into the plugin's persistent container and query it by name:
 
 ```typst
 // Read the font file as raw bytes.
 #let font-data = read("your-font.ttf", encoding: none)
 
-// Get information about the first font in the file.
-#let info = font-info(font-data)
+// Load it into the plugin's persistent container.
+#let fonts = load-fonts((my-font: font-data))
+
+// Query the loaded font by name.
+#let info = font-info-at(fonts, "my-font")
 
 // Now you can access the font's properties.
 #info.properties.names.full-name
@@ -40,20 +43,18 @@ Then, you can use the provided functions to inspect your font files. For example
 Once you have parsed the fonts used in your document, you can perform more advanced operations. This example demonstrates how to create a "fake bold" effect that adjusts its spacing based on whether the font is monospace.
 
 ```typ
-#import "@preview/melt:0.2.0": *
+#import "@preview/melt:0.3.0": *
 
 // Assume the following fonts exist in an 'assets' folder.
-#let monaco-parsed = font-info(read("assets/Monaco.ttf", encoding: none))
-#let sourcehansans-parsed = fonts-collection-info(read("assets/SourceHanSans.ttc", encoding: none))
+#let fonts = load-fonts((
+  monaco: read("assets/Monaco.ttf", encoding: none),
+  "Source Han Sans": read("assets/SourceHanSans.ttc", encoding: none),
+))
 
 // Create a dictionary to easily look up parsed font info by family name.
-#let parsed-fonts = (
-  (monaco-parsed, ..sourcehansans-parsed)
-    .map(
-      it => (lower(it.typst.info.family), it),
-    )
-    .to-dict()
-)
+#let parsed-fonts = query-fonts(fonts, _ => true)
+  .map(match => (lower(match.info.typst.info.family), match.info))
+  .to-dict()
 
 // A function to create a "fake bold" effect by adding a stroke.
 // It intelligently adjusts tracking for non-monospace fonts.
@@ -87,7 +88,7 @@ Once you have parsed the fonts used in your document, you can perform more advan
 Compare with Typst text, notice that this font shall also be available by Typst:
 
 ```typ
-#import "@preview/melt:0.2.0": *
+#import "@preview/melt:0.3.0": *
 
 #set page(
   margin: 10pt,
@@ -95,14 +96,14 @@ Compare with Typst text, notice that this font shall also be available by Typst:
   height: auto,
 )
 
-#let font-bytes = read("path/to/your/font", encoding: none)
-#let parsed = font-info(font-bytes)
+#let fonts = load-fonts((font: read("path/to/your/font", encoding: none)))
+#let parsed = font-info-at(fonts, "font")
 
 #align(left + top, image(
   bytes(
-    glyphs-shapes(
-      font-bytes,
-      0,
+    glyphs-shapes-at(
+      fonts,
+      "font",
       ("1".to-unicode(),),
       styles: svg-path-styles(
         fill: blue.transparentize(40%),
@@ -127,24 +128,49 @@ Compare with Typst text, notice that this font shall also be available by Typst:
 
 ## API Reference
 
-### `fonts-collection-info`
+### `load-fonts`
 
-Parses a font file (or a font collection) and returns an array of dictionaries, with each dictionary containing information about a single font.
+`load-fonts` appends font files to the plugin's persistent linear memory and returns a handle to the named container of loaded fonts. It is the only way to hand font data to the plugin: instead of passing the whole font data on every call, the fonts are parsed once inside the plugin, and the query functions only pass small arguments.
 
-- `data`: `bytes` — The raw data of the font file.
-- **Returns**: `array` of font information dictionaries. See `font-info` for the structure of each dictionary.
-- Its signature could be explained as follows:
+This function is impure: it performs exactly one call through typst's `plugin.transition` API (requires typst >= 0.13), after which typst snapshots the plugin's linear memory and every function taking the returned handle observes the loaded fonts.
 
-```rust
-fn fonts_collection_info(data: &[u8]) -> Vec<Option<FontInfo>>
+Like `fonts-collection-info` of melt 0.2 used to do, every face of a font file is loaded (the bytes of a file are parsed once and shared by all of its faces), so callers don't have to know the faces upfront; the query functions address a face through its collection `index`.
+
+- `fonts`: `dictionary` — a dictionary mapping a name to the font file bytes; a name must not already exist in the container (collisions are reported here, and fonts are never compared: loading the same bytes under different names is the caller's responsibility).
+- `previous`: `none`, `dictionary` (optional, default: `none`) — a handle returned by an earlier call of `load-fonts`: the new entries are appended to its container without rebuilding it, and the returned handle observes both the old and the new fonts. Nothing else can be done to the container.
+- **Returns**: `dictionary` handle with the following keys:
+    - `fonts-count`: `int` — number of loaded font files.
+    - `face-counts`: `dictionary` — the number of faces of every loaded font, by name.
+    - `module`: the derived plugin module, for direct access.
+
+The names of the loaded fonts can be queried through `font-names(fonts)` (a sorted array).
+
+```typst
+#let font-bytes = read("path/to/your/font.ttf", encoding: none)
+#let fonts = load-fonts((my-font: font-bytes))
+#glyphs-shapes-at(fonts, "my-font", ("1".to-unicode(),), styles: svg-path-styles())
 ```
 
-### `font-info`
+Its companion functions take the handle as their first argument and behave exactly like the stateless functions of melt 0.2 did, addressing the font by `name` and the face by `index`:
 
-A convenience function to get information about a single font. It is especially useful for font files that contain only one font.
+- `font-names(fonts)`: the sorted array of the names of every loaded font.
+- `font-info-at(fonts, name, index: 0)`: font information dictionary, see below.
+- `glyphs-info-at(fonts, name, codepoints, index: 0)`: glyph information for the given codepoints, see below.
+- `glyphs-shapes-at(fonts, name, codepoints, index: 0, styles: auto)`: glyph shapes for the given codepoints, see below.
+- `query-fonts(fonts, filter)`: the faces whose information satisfies `filter`, see below.
 
-- `data`: `bytes` — The raw data of the font file.
-- `index`: `int` (optional, default: `0`) — The index of the font to inspect in a font collection.
+_NOTICE_:
+
+- A linear-memory snapshot roughly at the scale of the loaded fonts is kept by typst for each distinct container.
+- The query functions are pure; do not try to mutate the container outside of `load-fonts`.
+
+### `font-info-at`
+
+`font-info-at` returns a dictionary of information of the face at the given collection `index` of the named font.
+
+- `fonts`: `dictionary` — the handle returned by `load-fonts`.
+- `name`: `str` — the name the font was loaded with.
+- `index`: `int` (optional, default: `0`) — the collection index of the face.
 - **Returns**: `dictionary` containing the font information with the following keys:
     - `properties`: A dictionary with the font's names, scripts, and features.
         - `names`: Contains various name strings from the font's `name` table (e.g., `family`, `full-name`, `postscript-name`). _Note: These may differ from what Typst uses. See `typst.info.family` for the name recognized by Typst._ All possible entries can be found [here](https://learn.microsoft.com/en-us/typography/opentype/spec/name#name-ids).
@@ -158,13 +184,15 @@ A convenience function to get information about a single font. It is especially 
     - `typst`: A dictionary containing font information and font metrics as seen by Typst's engine. 
         - `info`: This mirrors the Typst's internal `FontInfo` structure, with flags converted to booleans for convenience.
             - `coverage`: Typst's internal representation of Unicode coverage. Use this with the `contains` function to check for character support.
-        - `metrics`: A dictionary containing font metrics as seen by Typst's engine. _Note: that the math metrics has not been included yet._ 
+        - `metrics`: A dictionary containing font metrics as seen by Typst's engine.
+            - `math`: The metrics from the font's MATH table (as em quantities, with `script_percent_scale_down`/`script_script_percent_scale_down` as `int` and `radical_degree_bottom_raise_percent` divided by 100), or `none` when the font has no MATH table.
 
 Its signature could be explained as follows:
 ```rust
-fn font_info(
-  data: &[u8],
-  index: u32,
+fn font_info_at(
+  fonts: &Registry,
+  name: &str,
+  index: usize,
 ) -> Option<FontInfo>
 
 struct FontInfo {
@@ -234,29 +262,47 @@ struct TypstFontMetrics {
   underline: LineMetrics,
   subscript: Option<ScriptMetrics>,
   superscript: Option<ScriptMetrics>,
+  math: Option<MathMetrics>,
 }
+```
+
+### `query-fonts`
+
+`query-fonts` returns the faces of the loaded fonts whose information satisfies `filter`, ordered by name and then by collection index. This is how you query the loaded fonts by their computed metadata, e.g. to filter by `is_monospace` or to find a font by its Typst family name.
+
+- `fonts`: `dictionary` — the handle returned by `load-fonts`.
+- `filter`: `function` — a pure function taking a font information dictionary (the same structure as `font-info-at` returns) and returning a `bool`.
+- **Returns**: `array` of dictionaries with the keys `name` (the name the font was loaded with), `index` (the collection index of the face) and `info` (the same dictionary as `font-info-at` returns), so the `name` and `index` of a match can be passed back to the other query functions.
+
+```typst
+#let fonts = load-fonts((monaco: read("assets/Monaco.ttf", encoding: none)))
+
+// Find monospaced fonts.
+#query-fonts(fonts, info => info.typst.info.is_monospace)
+
+// Find a font by its Typst family name.
+#query-fonts(fonts, info => info.typst.info.family == "Monaco")
 ```
 
 ### `contains`
 
 Checks if a given codepoint is present in the font's coverage data.
 
-- `parsed-data`: `dictionary` — The font information dictionary from `font-info` or `fonts-collection-info`.
+- `parsed-data`: `dictionary` — The font information dictionary from `font-info-at`.
 - `codepoint`: `int` — The Unicode codepoint to check.
 - **Returns**: `bool` indicating whether the codepoint is covered by the font.
 
 Its signature could be explained as follows:
 ```rust
 fn contains(
-  data: &[u8],
-  index: u32,
-  codepoint: char,
+  parsed_data: dictionary,
+  codepoint: int,
 ) -> bool
 ```
 
-### `glyphs-info`
+### `glyphs-info-at`
 
-`glyphs-info` provides detailed glyph information including (all `metrics` are in font `unit`, relation between `em` and `unit` is through `typst.metrics.units_per_em`)
+`glyphs-info-at` provides detailed glyph information for the given codepoints (all `metrics` are in font `unit`, relation between `em` and `unit` is through `font-info-at(..).typst.metrics.units_per_em`):
   - Glyph ID
   - name
   - Bounding box
@@ -265,15 +311,23 @@ fn contains(
   - Phantom points
   - Color glyph detection
 
+Codepoints that have no glyph in the font will be `none` in the result.
+
+- `fonts`: `dictionary` — the handle returned by `load-fonts`.
+- `name`: `str` — the name the font was loaded with.
+- `codepoints`: `array` — array of valid Unicode codepoints.
+- `index`: `int` (optional, default: `0`) — the collection index of the face.
+- **Returns**: `array`.
 
 Its signature could be explained as follows:
 
 ```rust
-fn glyphs_infos(
-  data: &[u8],
-  index: u32,
+fn glyphs_info_at(
+  fonts: &Registry,
+  name: &str,
+  index: usize,
   codepoints: impl Iterator<Item = Option<char>>,
-) -> Vec<Option<GlyphInfo>>
+) -> Option<GlyphsInfo>
 
 struct GlyphInfo {
   id: u16,
@@ -285,17 +339,19 @@ struct GlyphInfo {
   horizontal_advance: Option<u16>,
   vertical_side_bearing: Option<i16>,
   horizontal_side_bearing: Option<i16>,
+
   is_color: bool,
 }
 ```
 
-### `glyphs-shapes`
+### `glyphs-shapes-at`
 
-`glyphs-shapes` generates an array of SVG string of glyphs in font of given Unicode codepoints, styles will be applied to SVG path. 
+`glyphs-shapes-at` generates an array of SVG string of glyphs in font of given Unicode codepoints, styles will be applied to SVG path.
 
-- `data`: The raw data of the font file.
-- `index`: The index of the font to inspect in a font collection.
-- `codepoints`: The Unicode codepoints to generate shapes for.
+- `fonts`: `dictionary` — the handle returned by `load-fonts`.
+- `name`: `str` — the name the font was loaded with.
+- `codepoints`: `array` — The Unicode codepoints to generate shapes for.
+- `index`: `int` (optional, default: `0`) — the collection index of the face.
 - `styles`: The styles to apply to the SVG path. If `dictionary`, it will be used as is generated by calling of `svg-path-styles`, if `function`, it will be called with the SVG template and metrics as arguments. `auto` will use `svg-path-styles()` as default.
 - **Returns**: `array` of SVG shapes, each one of which is a dictionary with two keys: `template` and `metrics`. Codepoints that have no glyph in the font will be `none` in the array.
   - SVG template is a template of string of SVG path, it contains SVG path data, user can use [`oxifmt.strfmt`](https://typst.app/universe/package/oxifmt/) to format it with given styles. The default template has a `viewBox` tightly wrapping the glyph outline, so the whole glyph ink is always visible.
@@ -306,14 +362,15 @@ _NOTICE_:
 - The `viewBox` tightly wraps the glyph outline ink, so a non-zero `stroke-width` may make the stroke extend beyond the `viewBox` and get clipped at the image border. In that case, adjust the `viewBox` yourself through `styles: function`.
 - Only support single codepoint lookup, composite glyph (through variant selector) or Unicode grapheme cluster are not supported yet. Also, shaped glyphs are not supported yet.
 
-It's signature could be explained as follows:
+Its signature could be explained as follows:
 
 ```rust
-fn glyphs_shapes(
-  data: &[u8],
-  index: u32,
+fn glyphs_shapes_at(
+  fonts: &Registry,
+  name: &str,
+  index: usize,
   codepoints: impl Iterator<Item = Option<char>>,
-) -> Vec<Option<GlyphShape>>
+) -> Option<GlyphsShapes>
 
 struct GlyphShape {
   template: String,
@@ -338,7 +395,7 @@ A utility function for generating dictionary of SVG path styles.
 - `stroke`: stroke color of the SVG path, currently supports Typst type `str`, `color`, `none`, so if you want to use a gradient, you need to convert it to `str` first.
 - `stroke-width`: stroke width of the SVG path, currently supports Typst type `str`, `int`, `float`, `length`, if in `length` it must be a absolute length. Relative length `em` is not supported, if you want to use this, you may need to pass a context function in `styles`.
 - `extra`: extra styles of the SVG path.
-- **Returns**: `dictionary` of SVG path styles, can be used with `glyphs-shapes` function.
+- **Returns**: `dictionary` of SVG path styles, can be used with `glyphs-shapes-at` function.
 
 ## Known Limitations
 
@@ -366,8 +423,8 @@ For more details, see `scripts/main.nu`.
 
 ## TODOs
 
-- [ ] Completely move from `ttf-parser` to `skrifa`.
-- [x] Support `glyphs-shapes` function.
+- [x] Completely move from `ttf-parser` to `skrifa`.
+- [x] Support the stateful font container API (`load-fonts`).
 - [ ] doc.rs
 - [ ] Typst documentation.
 - [ ] Complete mod `metrics`, support more entries

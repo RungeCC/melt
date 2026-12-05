@@ -1,12 +1,25 @@
 # CHANGELOGS
 
-## Unreleased
+## 0.3.0
+
+### Breaking Changes
+
+- The stateless data-per-call API is removed: the package functions `fonts-collection-info`, `font-info`, `glyphs-info` and `glyphs-shapes` (and the corresponding `wasm_func`s `fonts_collection_info`, `glyphs_infos` and `glyphs_shapes`) are gone. Use the stateful container API instead: `load-fonts` followed by `font-names`, `font-info-at`, `contains`, `glyphs-info-at` and `glyphs-shapes-at`.
+- The `ttf-parser` dependency is completely replaced by `skrifa`, and the `typst-library` dependency is removed entirely: the font information (family with style-suffix trimming, variant, flags, coverage) is now computed directly from the skrifa raw tables, mirroring the typst computation (including the font exception table keyed by PostScript name). Behavioral differences: the `phantom_points` field of glyph information is always `none` (skrifa does not expose phantom points), and glyph `name`s no longer include the synthesized names of fonts without a `post`/CFF name table entry.
+- Glyph bounding boxes are now `f32` instead of `i16`: the `bbox` of glyph information and the `x_origin`/`y_origin`/`width`/`height` SVG metrics may be fractional for fonts with fractional outline coordinates (e.g. CFF), and are no longer truncated to integer font units.
+- The package now requires typst >= 0.15 (`compiler = "0.15.0"`), the first version with the `plugin.transition` API used by the stateful container.
 
 ### Fixes
 
 - `glyphs_shapes` / `glyphs-shapes`: the generated SVG `viewBox` now tightly wraps the glyph outline, fixing clipping of glyph ink extending beyond the glyph origin (negative left side bearing) and wrong widths for fonts with vertical metrics. The template now contains an extra `{x_origin}` placeholder, which is a visible change for `styles: function` users.
 - `glyphs_infos` / `glyphs-info`: `horizontal_advance` was wrongly populated with the vertical advance.
 - `glyphs-shapes`: codepoints that have no glyph in the font now yield `none` in the result array instead of causing an error.
+
+### Additions
+
+- New `wasm_func` `load_fonts` to append every face of a list of font files to a persistent container in the plugin's linear memory through typst's `plugin.transition` API (requires typst >= 0.13; panics on failure so the transition reliably fails). The container is a map keyed by the names given on the typst side, and new `wasm_func`s `font_names`, `face_counts`, `font_info_at`, `glyphs_info_at` and `glyphs_shapes_at` operate on it.
+- New package functions `load-fonts(fonts, previous: none)`, `font-names(fonts)`, `font-info-at(fonts, name, index: 0)`, `glyphs-info-at(fonts, name, codepoints, index: 0)` and `glyphs-shapes-at(fonts, name, codepoints, index: 0, styles: auto)`: the stateful counterpart of the data-per-call API, where `fonts` is a dictionary of font name to font data. The container can be extended by passing a previous handle; name collisions are reported on the typst side, and fonts are never compared. Every face of a file is loaded (like `fonts-collection-info`), the file bytes are parsed once and shared by all of its faces, and the query functions address a face through its collection `index`.
+- New package function `query-fonts(fonts, filter)` to query the loaded fonts by their computed metadata: `filter` is a pure `info -> bool` predicate over the font information dictionary (e.g. `info => info.typst.info.is_monospace` or a family name comparison), and the matches are returned as `(name, index, info)` dictionaries ordered by name and collection index.
 
 ## 0.2.0
 
