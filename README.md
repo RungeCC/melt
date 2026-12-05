@@ -428,15 +428,15 @@ It will release the Typst package `melt` into `release/` directory.
 The test suites can be run as follows:
 
 ```nu
-// The typst-side tests of the wasm plugin, through tinymist test.
-// Requires `tinymist` and the font files in the git-ignored `fonts/`
-// directory; packages `release/` first.
+# The typst-side tests of the wasm plugin, through tinymist test.
+# Requires `tinymist` and the font files in the git-ignored `fonts/`
+# directory; packages `release/` first.
 nu scripts/main.nu test
 
-// The Rust-side test comparing the computed font information against
-// typst-library, over the typst-embedded fonts (`typst-assets`) and a
-// Google Noto CJK font (`noto-fonts-dl`, downloaded at build time); the
-// local `fonts/` directory is included when present.
+# The Rust-side test comparing the computed font information against
+# typst-library, over the typst-embedded fonts (`typst-assets`) and a
+# Google Noto CJK font (`noto-fonts-dl`, downloaded at build time); the
+# local `fonts/` directory is included when present.
 cargo test
 ```
 
