@@ -28,9 +28,10 @@ Then, you can use the provided functions to inspect your font files. For example
 // Query the loaded font by name.
 #let info = font-info-at(fonts, "my-font")
 
-// Now you can access the font's properties.
-#info.properties.names.full-name
-#info.metrics.x-height
+// Now you can access the font's properties: the family recognized by
+// Typst, and the metrics as seen by Typst's engine.
+#info.typst.info.family
+#info.typst.metrics.x_height
 
 // Check if the font contains a specific character.
 #contains(info, "x".to-unicode())
@@ -61,7 +62,7 @@ Once you have parsed the fonts used in your document, you can perform more advan
 // Original idea: https://github.com/typst/typst/issues/2157#issuecomment-1635393083
 #let fakebold(txt, stroke: 1) = {
   context {
-    let font-info = parsed-fonts.at(text.font, default: none)
+    let font-info = parsed-fonts.at(lower(text.font), default: none)
     let is-mono = if font-info != none { font-info.typst.info.is_monospace } else { false }
 
     text(
@@ -251,7 +252,7 @@ struct TypstFontInfo {
 }
 
 struct TypstFontMetrics {
-  units_per_em: int,
+  units_per_em: float,
   ascender: f64,
   descender: f64,
   x_height: f64,
@@ -305,10 +306,10 @@ fn contains(
 `glyphs-info-at` provides detailed glyph information for the given codepoints (all `metrics` are in font `unit`, relation between `em` and `unit` is through `font-info-at(..).typst.metrics.units_per_em`):
   - Glyph ID
   - name
-  - Bounding box
+  - Bounding box (`f32` coordinates: fonts with fractional outline coordinates, e.g. CFF, are not truncated to integer font units)
   - Horizontal and vertical advances
   - Side bearings
-  - Phantom points
+  - Phantom points (always `none`: skrifa does not expose phantom points, the field is kept for API compatibility)
   - Color glyph detection
 
 Codepoints that have no glyph in the font will be `none` in the result.
@@ -331,8 +332,11 @@ fn glyphs_info_at(
 
 struct GlyphInfo {
   id: u16,
+  // Synthesized names of fonts without a `post`/CFF name entry are excluded.
   name: Option<String>,
-  bbox: Option<BBox<i16>>,
+  // The bounding box has f32 fields: x_min, y_min, x_max, y_max.
+  bbox: Option<BBox>,
+  // Always none: skrifa does not expose phantom points.
   phantom_points: Option<PhantomPoints<f32>>,
   y_origin: Option<i16>,
   vertical_advance: Option<u16>,
@@ -419,6 +423,20 @@ nu scripts/main.nu release --yes
 
 It will release the Typst package `melt` into `release/` directory.
 
+The test suites can be run as follows:
+
+```nu
+// The typst-side tests of the wasm plugin, through tinymist test.
+// Requires `tinymist` and the font files in the git-ignored `fonts/`
+// directory; packages `release/` first.
+nu scripts/main.nu test
+
+// The Rust-side test comparing the computed font information against
+// typst-library, over the typst-embedded fonts (`typst-assets`); the
+// local `fonts/` directory is included when present.
+cargo test
+```
+
 For more details, see `scripts/main.nu`.
 
 ## TODOs
@@ -427,7 +445,6 @@ For more details, see `scripts/main.nu`.
 - [x] Support the stateful font container API (`load-fonts`).
 - [ ] doc.rs
 - [ ] Typst documentation.
-- [ ] Complete mod `metrics`, support more entries
 - [ ] Bundle some fonts, especially fonts that are also bundled by Typst compiler.
 - [ ] Use ICU.
 
