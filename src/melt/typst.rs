@@ -9,6 +9,7 @@ use read_fonts::tables::math::{MathConstant, MathConstants};
 use read_fonts::types::{F48Dot16, NameId};
 use serde::{Deserialize, Serialize};
 use skrifa::raw::TableProvider;
+use skrifa::raw::tables::cmap::{CmapSubtable, PlatformId};
 
 /// The style of a font face, serialized in kebab-case like the typst
 /// `FontStyle`.
@@ -163,14 +164,38 @@ impl TypstFontInfo {
       stretch,
     };
 
-    // Coverage: every codepoint mapped by the character map.
-    let coverage = Coverage::from_vec(
-      font
-        .charmap()
-        .unicodes()
-        .map(|(codepoint, _)| codepoint)
-        .collect(),
-    );
+    // Coverage: the union of the codepoints of every unicode cmap
+    // subtable, like the typst computation.
+    let coverage = {
+      let mut codepoints = Vec::new();
+      if let Ok(cmap) = repr.font.cmap() {
+        let data = cmap.offset_data();
+        for record in cmap.encoding_records() {
+          let Ok(subtable) = record.subtable(data) else {
+            continue;
+          };
+          // The ttf-parser `CmapSubtable::is_unicode` equivalent: the
+          // Unicode platform, Windows BMP, or Windows
+          // full-repertoire with a format 12/13 subtable.
+          let is_unicode = match record.platform_id() {
+            PlatformId::Unicode => true,
+            PlatformId::Windows => match record.encoding_id() {
+              1 => true,
+              10 => matches!(
+                subtable,
+                CmapSubtable::Format12(_) | CmapSubtable::Format13(_)
+              ),
+              _ => false,
+            },
+            _ => false,
+          };
+          if is_unicode {
+            codepoints.extend(subtable_codepoints(&subtable));
+          }
+        }
+      }
+      Coverage::from_vec(codepoints)
+    };
 
     Some(Self {
       family,
@@ -195,6 +220,48 @@ fn name_string(font: &ModelFont, name_id: NameId) -> Option<String> {
     .get(name_id)
     .and_then(|name| name.english_or_first())
     .map(|localized| localized.name().to_string())
+}
+
+/// The codepoints of a cmap subtable, with the ttf-parser
+/// `CmapSubtable::codepoints` semantics. The read-fonts iterators apply
+/// lookup semantics that diverge for unmapped entries (a format 4
+/// segment entry resolving to glyph 0, a zero byte of a format 0 array),
+/// so those two formats are read from their raw fields instead. Format
+/// 2 has no read-fonts iterator and is skipped: a legacy CJK format,
+/// absent from unicode subtables in practice.
+fn subtable_codepoints(subtable: &CmapSubtable<'_>) -> Vec<u32> {
+  match subtable {
+    // Format 0: every code with a non-zero glyph id.
+    CmapSubtable::Format0(format) => format
+      .glyph_id_array()
+      .iter()
+      .enumerate()
+      .filter_map(|(index, glyph)| {
+        if *glyph != 0 {
+          u32::try_from(index).ok()
+        } else {
+          None
+        }
+      })
+      .collect(),
+    // Format 4: every codepoint of every segment, whether the segment
+    // maps them or not, up to the 0xFFFF sentinel segment that ends
+    // the segment list.
+    CmapSubtable::Format4(format) => {
+      let mut codepoints = Vec::new();
+      for (start, end) in format.start_code().iter().zip(format.end_code()) {
+        let (start, end) = (start.get(), end.get());
+        if start == u16::MAX && end == u16::MAX {
+          break;
+        }
+        codepoints.extend(u32::from(start)..=u32::from(end));
+      }
+      codepoints
+    }
+    // The other formats list every codepoint of their ranges and
+    // groups, like the read-fonts iterators.
+    _ => subtable.iter().map(|(codepoint, _)| codepoint).collect(),
+  }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -483,3 +550,4 @@ impl TypstFontIntrospection {
     })
   }
 }
+

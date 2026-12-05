@@ -11,6 +11,7 @@
 
 ### Fixes
 
+- `font-info`: the typst `coverage` is now the union of the codepoints of every unicode `cmap` subtable (with the ttf-parser per-format listing semantics), matching the typst engine exactly; the skrifa character map previously resolved only a single best subtable, missing codepoints that live in the other subtables (e.g. the Greek lunate sigma of the New Computer Modern fonts).
 - `glyphs_shapes` / `glyphs-shapes`: the generated SVG `viewBox` now tightly wraps the glyph outline, fixing clipping of glyph ink extending beyond the glyph origin (negative left side bearing) and wrong widths for fonts with vertical metrics. The template now contains an extra `{x_origin}` placeholder, which is a visible change for `styles: function` users.
 - `glyphs_infos` / `glyphs-info`: `horizontal_advance` was wrongly populated with the vertical advance.
 - `glyphs-shapes`: codepoints that have no glyph in the font now yield `none` in the result array instead of causing an error.
