@@ -432,7 +432,8 @@ The test suites can be run as follows:
 nu scripts/main.nu test
 
 // The Rust-side test comparing the computed font information against
-// typst-library, over the typst-embedded fonts (`typst-assets`); the
+// typst-library, over the typst-embedded fonts (`typst-assets`) and a
+// Google Noto CJK font (`noto-fonts-dl`, downloaded at build time); the
 // local `fonts/` directory is included when present.
 cargo test
 ```

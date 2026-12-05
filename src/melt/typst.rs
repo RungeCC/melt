@@ -561,8 +561,9 @@ mod tests {
   };
 
   /// The typst-embedded fonts (the same set typst itself is tested
-  /// against) plus the local `fonts/` directory when present, for
-  /// coverage beyond the embedded set (e.g. CJK).
+  /// against), the Google Noto CJK font downloaded by the `zh` feature
+  /// of `noto-fonts-dl`, plus the local `fonts/` directory when present,
+  /// for coverage beyond the embedded set.
   fn test_fonts() -> Vec<(String, Vec<u8>)> {
     let mut fonts = typst_assets::fonts()
       .enumerate()
@@ -570,6 +571,9 @@ mod tests {
         (format!("typst-assets {index}"), data.to_vec())
       })
       .collect::<Vec<_>>();
+    for (name, data) in noto_fonts_dl::load_fonts() {
+      fonts.push((format!("noto-dl {name}"), data.clone()));
+    }
 
     let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
     if let Ok(entries) = std::fs::read_dir(&local) {
