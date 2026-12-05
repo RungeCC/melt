@@ -61,8 +61,12 @@
 // left of the glyph origin), it used to be clipped.
 #compare(
   font-info-at(fonts, "cormorant"),
-  glyphs-shapes-at(fonts, "cormorant", ("J".to-unicode(),), styles: shape-extractor)
-    .at(0),
+  glyphs-shapes-at(
+    fonts,
+    "cormorant",
+    ("J".to-unicode(),),
+    styles: shape-extractor,
+  ).at(0),
   "J",
 )
 
@@ -72,8 +76,12 @@
 // as wide as the vertical advance.
 #compare(
   font-info-at(fonts, "noto"),
-  glyphs-shapes-at(fonts, "noto", ("J".to-unicode(),), styles: shape-extractor)
-    .at(0),
+  glyphs-shapes-at(
+    fonts,
+    "noto",
+    ("J".to-unicode(),),
+    styles: shape-extractor,
+  ).at(0),
   "J",
 )
 
@@ -82,8 +90,12 @@
 // Cormorant Garamond has no CJK glyphs: the shape yields `none`.
 #compare(
   font-info-at(fonts, "cormorant"),
-  glyphs-shapes-at(fonts, "cormorant", ("你".to-unicode(),), styles: shape-extractor)
-    .at(0),
+  glyphs-shapes-at(
+    fonts,
+    "cormorant",
+    ("你".to-unicode(),),
+    styles: shape-extractor,
+  ).at(0),
   "你",
 )
 
@@ -91,7 +103,11 @@
 
 #compare(
   font-info-at(fonts, "noto"),
-  glyphs-shapes-at(fonts, "noto", ("好".to-unicode(),), styles: shape-extractor)
-    .at(0),
+  glyphs-shapes-at(
+    fonts,
+    "noto",
+    ("好".to-unicode(),),
+    styles: shape-extractor,
+  ).at(0),
   "好",
 )

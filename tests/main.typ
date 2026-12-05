@@ -91,7 +91,10 @@
     glyphs-shapes-at(fonts, "cormorant", ("你".to-unicode(),)).at(0),
     none,
   )
-  assert.eq(contains(font-info-at(fonts, "cormorant"), "你".to-unicode()), false)
+  assert.eq(
+    contains(font-info-at(fonts, "cormorant"), "你".to-unicode()),
+    false,
+  )
   assert.eq(contains(font-info-at(fonts, "noto"), "好".to-unicode()), true)
 }
 
