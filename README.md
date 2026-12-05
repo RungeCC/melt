@@ -164,7 +164,7 @@ Its companion functions take the handle as their first argument and behave exact
 
 _NOTICE_:
 
-- A linear-memory snapshot roughly at the scale of the loaded fonts is kept by typst for each distinct container.
+- Each distinct container keeps the loaded fonts roughly twice over in typst's process: the linear-memory snapshot plus a pooled warm instance, on top of the font file bytes held by the file cache. In watch mode, unchanged containers and queries are served from memoization and do not re-run the plugin at all.
 - The query functions are pure; do not try to mutate the container outside of `load-fonts`.
 
 ### `font-info-at`

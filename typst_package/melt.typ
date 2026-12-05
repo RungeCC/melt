@@ -42,8 +42,11 @@
 ///   - `face-counts` (dictionary): the number of faces of every loaded font, by name
 ///   - `module` (module): the derived plugin module, for direct access
 ///
-/// _NOTICE_: a linear-memory snapshot roughly at the scale of the loaded
-/// fonts is kept by typst for each distinct container.
+/// _NOTICE_: each distinct container keeps the loaded fonts roughly
+/// twice over in typst's process: the linear-memory snapshot plus a pooled
+/// warm instance, on top of the font file bytes held by the file cache. In
+/// watch mode, unchanged containers and queries are served from
+/// memoization and do not re-run the plugin at all.
 #let load-fonts(fonts, previous: none) = {
   assert(
     type(fonts) == dictionary,
