@@ -7,6 +7,7 @@ repos:
         args: [--all-features, --all-targets]
       - id: clippy
         args: [--all-features, --all-targets, --, -D, warnings]
+        stages: [pre-push]
   - repo: local
     hooks:
       - id: cargo-test
@@ -15,12 +16,14 @@ repos:
         language: system
         pass_filenames: false
         types: [rust]
+        stages: [pre-push]
       - id: tinymist-test
         name: tinymist test
         entry: nu scripts/main.nu test
         language: system
         pass_filenames: false
         files: \.(rs|typ)$
+        stages: [pre-push]
   - repo: https://github.com/typstyle-rs/pre-commit-typstyle
     rev: v0.15.2
     hooks:
