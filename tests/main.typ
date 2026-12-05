@@ -15,6 +15,7 @@
 // typst-facing container API of the wasm plugin instead.
 
 #import "../release/lib.typ": *
+#import "example-fake-bold.typ"
 #import "example-glyphs.typ"
 
 #let cormorant = read("../fonts/CormorantGaramond-Regular.ttf", encoding: none)

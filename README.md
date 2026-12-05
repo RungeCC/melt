@@ -53,9 +53,11 @@ Once you have parsed the fonts used in your document, you can perform more advan
 ))
 
 // Create a dictionary to easily look up parsed font info by family name.
-#let parsed-fonts = query-fonts(fonts, _ => true)
-  .map(match => (lower(match.info.typst.info.family), match.info))
-  .to-dict()
+#let parsed-fonts = {
+  query-fonts(fonts, _ => true)
+    .map(match => (lower(match.info.typst.info.family), match.info))
+    .to-dict()
+}
 
 // A function to create a "fake bold" effect by adding a stroke.
 // It intelligently adjusts tracking for non-monospace fonts.
