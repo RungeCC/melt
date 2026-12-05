@@ -114,12 +114,22 @@ def "main publish" [
   cd $cwd
 }
 
+def "main test" [--update (-u)] {
+  main release --yes
+  if $update {
+    tinymist test tests/main.typ --root . --font-path fonts --ignore-system-fonts --update
+  } else {
+    tinymist test tests/main.typ --root . --font-path fonts --ignore-system-fonts
+  }
+}
+
 def main [] {
-  print "no effect, use `release` or `publish`"
+  print "no effect, use `release`, `test` or `publish`"
 }
 
 def "main help" [] {
   print "release  [--output path] [--yes]"
+  print "test     [--update]"
   print "publish  [version] [--release] [--local-typst-packages path] [--yes]"
   print "clean    [--output path] [--cargo] [--yes]"
 }

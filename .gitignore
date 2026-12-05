@@ -3,4 +3,4 @@ fonts/
 release/
 .zed/
 .vscode/
-tests/
+refs/paged/**/*.png
