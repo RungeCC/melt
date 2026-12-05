@@ -4,7 +4,17 @@ repos:
     hooks:
       - id: fmt
       - id: cargo-check
+        args: [--all-features, --all-targets]
       - id: clippy
+        args: [--all-features, --all-targets, --, -D, warnings]
+  - repo: local
+    hooks:
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --all-features --all-targets
+        language: system
+        pass_filenames: false
+        types: [rust]
   - repo: https://github.com/typstyle-rs/pre-commit-typstyle
     rev: v0.15.2
     hooks:
