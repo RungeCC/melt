@@ -551,3 +551,171 @@ impl TypstFontIntrospection {
   }
 }
 
+/// check if our info agree with `typst-library`'s.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+  use super::*;
+  use typst_library::layout::Ratio;
+  use typst_library::text::{
+    FontFlags, FontInfo as TypstLibraryFontInfo, FontStretch, FontStyle as TypstStyle,
+  };
+
+  /// The typst-embedded fonts (the same set typst itself is tested
+  /// against) plus the local `fonts/` directory when present, for
+  /// coverage beyond the embedded set (e.g. CJK).
+  fn test_fonts() -> Vec<(String, Vec<u8>)> {
+    let mut fonts = typst_assets::fonts()
+      .enumerate()
+      .map(|(index, data)| {
+        (format!("typst-assets {index}"), data.to_vec())
+      })
+      .collect::<Vec<_>>();
+
+    let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+    if let Ok(entries) = std::fs::read_dir(&local) {
+      for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(data) = std::fs::read(&path)
+          && !data.is_empty()
+          && let Some(name) = path.file_name().and_then(|name| name.to_str())
+        {
+          fonts.push((name.to_string(), data));
+        }
+      }
+    }
+    fonts
+  }
+
+  /// The codepoint list encoded by a run-length `coverage`.
+  fn coverage_codepoints(runs: &[u32]) -> Vec<u32> {
+    let mut codepoints = Vec::new();
+    let mut inside = false;
+    let mut cursor = 0;
+    for &run in runs {
+      if inside {
+        codepoints.extend(cursor..cursor + run);
+      }
+      cursor += run;
+      inside = !inside;
+    }
+    codepoints
+  }
+
+  #[test]
+  fn font_info_matches_typst_library() {
+    let mut faces = 0;
+    let mut failures = Vec::new();
+    for (name, data) in test_fonts() {
+      let data: &'static [u8] = Box::leak(data.into_boxed_slice());
+      for (index, expected) in TypstLibraryFontInfo::iter(data).enumerate() {
+        let repr = FontRepr::new(data, u32::try_from(index).unwrap())
+          .unwrap_or_else(|| panic!("{name}: face {index} failed to parse"));
+        let Some(ours) = TypstFontInfo::from_repr(&repr) else {
+          failures.push(format!("{name} face {index}: no info"));
+          continue;
+        };
+        faces += 1;
+
+        let face = format!("{name} face {index}");
+        let mut report = Vec::new();
+        if ours.family != expected.family {
+          report
+            .push(format!("family ours {:?} vs expected {:?}", ours.family, expected.family));
+        }
+
+        let style = match expected.variant.style {
+          TypstStyle::Normal => FontStyle::Normal,
+          TypstStyle::Italic => FontStyle::Italic,
+          TypstStyle::Oblique => FontStyle::Oblique,
+        };
+        if ours.variant.style != style {
+          report.push(format!(
+            "style ours {:?} vs expected {:?}",
+            ours.variant.style, expected.variant.style
+          ));
+        }
+        if ours.variant.weight.0 != expected.variant.weight.to_number() {
+          report.push(format!(
+            "weight ours {} vs expected {}",
+            ours.variant.weight.0,
+            expected.variant.weight.to_number()
+          ));
+        }
+        // `FontStretch` exposes no number accessor: compare through the
+        // ratio it is defined as, inner value = ratio x 1000.
+        let stretch = FontStretch::from_ratio(Ratio::new(
+          f64::from(ours.variant.stretch.0) / 1000.0,
+        ));
+        if expected.variant.stretch != stretch {
+          report.push(format!(
+            "stretch ours {} vs expected {}",
+            ours.variant.stretch.0, expected.variant.stretch.to_ratio().get() * 1000.0
+          ));
+        }
+
+        let flags = expected.flags;
+        let flag_reports = [
+          (ours.is_monospace, flags.contains(FontFlags::MONOSPACE), "is_monospace"),
+          (ours.is_serif, flags.contains(FontFlags::SERIF), "is_serif"),
+          (ours.is_variable, flags.contains(FontFlags::VARIABLE), "is_variable"),
+          (ours.has_math_table, flags.contains(FontFlags::MATH), "has_math_table"),
+        ];
+        for (ours, expected, flag) in flag_reports {
+          if ours != expected {
+            report.push(format!("{flag} ours {ours} vs expected {expected}"));
+          }
+        }
+
+        let our_coverage = coverage_codepoints(&ours.coverage.0);
+        let expected_coverage = expected.coverage.iter().collect::<Vec<_>>();
+        if our_coverage != expected_coverage {
+          report.push(coverage_report(
+            &our_coverage,
+            &expected_coverage,
+          ));
+        }
+
+        if !report.is_empty() {
+          failures.push(format!("{face}: {}", report.join("; ")));
+        }
+      }
+    }
+    assert!(faces > 0, "no test fonts found");
+    assert!(
+      failures.is_empty(),
+      "{} of {faces} faces diverge from typst-library:\n{}",
+      failures.len(),
+      failures.join("\n")
+    );
+  }
+
+  /// Describes the first difference between two codepoint lists and its
+  /// neighborhood: a full dump of a coverage list is unreadable.
+  fn coverage_report(ours: &[u32], expected: &[u32]) -> String {
+    let head = format!(
+      "coverage lengths ours {} vs expected {}",
+      ours.len(),
+      expected.len()
+    );
+    let diff = ours
+      .iter()
+      .zip(expected)
+      .enumerate()
+      .find_map(|(index, (a, b))| {
+        (a != b).then(|| {
+          let window = |v: &[u32]| -> String {
+            let lo = index.saturating_sub(3);
+            let hi = (index + 4).min(v.len());
+            format!("{:?}", &v[lo..hi])
+          };
+          format!(
+            ", first diff at index {index}: ours {a} vs expected {b}, \
+             ours around {} vs expected around {}",
+            window(ours),
+            window(expected)
+          )
+        })
+      });
+    diff.map_or(head.clone(), |diff| head + &diff)
+  }
+}
